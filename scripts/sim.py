@@ -98,16 +98,22 @@ def find_roll_dates(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
 def futures_dv01(df: pd.DataFrame, window: int = 60) -> pd.Series:
     """Estimate the $ loss per ZN contract when the 10y yield rises 1bp.
 
+    Roll days are left out of the regression: on those days the ZN=F change is
+    the gap between two contracts, not a response to the yield move.
+
     Args:
         df: Market data from load_market_data().
         window: Rolling window in days for the regression.
 
     Returns:
-        A Series indexed by date. The first `window` days use the first full-window value.
+        A Series indexed by date. Days before the first full window use the
+        first full-window value.
     """
-    d_price = df["zn"].diff() * ZN_POINT_VALUE
-    d_bp = df["tsy10"].diff() * 10_000
-    beta = d_price.rolling(window).cov(d_bp) / d_bp.rolling(window).var()
+    rolls = df.index.isin(find_roll_dates(df.index))
+    d_price = (df["zn"].diff() * ZN_POINT_VALUE).mask(rolls)
+    d_bp = (df["tsy10"].diff() * 10_000).mask(rolls)  # same days in both, so cov and var use one sample
+    min_days = window - (window // 63 + 1)  # rolls are about 63 trading days apart, so allow that many gaps
+    beta = d_price.rolling(window, min_periods=min_days).cov(d_bp) / d_bp.rolling(window, min_periods=min_days).var()
     return (-beta).bfill()
 
 
