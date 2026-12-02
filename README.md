@@ -27,6 +27,49 @@ python scripts/spreads.py
 
 Scripts save their output to `outputs/<script name>/`.
 
+## Workflow
+
+Nobody commits straight to `main`. Each change goes on its own branch and is merged
+through a pull request, so two people editing the same file meet in the pull request,
+not in a failed push.
+
+Start a change from an up-to-date `main`:
+
+```
+git switch main
+git pull
+git switch -c <your-name>/<short-topic>
+```
+
+Commit as you go, then push the branch and open a pull request:
+
+```
+git push -u origin <your-name>/<short-topic>
+gh pr create --fill
+```
+
+Before you push, run the tests and bring in other people's work:
+
+```
+python -m pytest scripts -q
+git fetch
+git merge origin/main
+```
+
+If the merge reports a conflict, open each file Git lists, keep the right parts of
+both sides, delete the `<<<<<<<`, `=======` and `>>>>>>>` lines, then:
+
+```
+git add <file>
+git commit
+```
+
+To lower the chance of conflicts:
+- Keep pull requests small and merge them soon.
+- Talk before renaming a shared function (for example in `src/bonds/valuation.py`);
+  a rename breaks every script that imports it.
+- Put a new experiment in a new file instead of editing someone else's script.
+
 ## File structure
 
 ```
