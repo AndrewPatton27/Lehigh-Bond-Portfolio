@@ -33,8 +33,9 @@ Scripts save their output to `outputs/<script name>/`.
 src/                     installable packages (pip install -e .)
   bonds/
     bond.py              Bond class (one position) and bond_from_row()
+    bondAlternate.py     alternate Bond class (work in progress)
     portfolio.py         Portfolio: a list of Bond; add_table(), get_value(), get_dv01()
-    valuation.py         cash_flows(), present_value(), bond_value(), ytm(), sharpe_ratio()
+    valuation.py         cash_flows(), present_value(), bond_price(), ytm(), sharpe_ratio()
     risk.py              modified_duration(), dv01() (reprice), dv01_linear() (duration approx.)
     tenor.py             years_between(), years_to_maturity()
     data.py              load_bonds(): read the bond table CSV
@@ -47,7 +48,10 @@ scripts/                 runnable analysis scripts
   yield-curve.py         latest Treasury yield curve
   t_rates.py             5Y/10Y Treasury yields and SOFR (percent-format, "# %%" cells)
   bonds_live_demo.py     price vs yield demo (percent-format)
-  week2.py               Week 2 price and DV01 check
+  1msimulation.py        hedged vs unhedged historical results for one bond
+  synthetic_hedge_simulation.py  four-year bond and futures hedge on synthetic data
+  zn.py                  download ZN=F futures prices (yfinance)
+  ytm_test.py            quick ytm() round-trip check
   sim.py                 hedges one corporate bond with ZN futures; hedged vs unhedged P&L
                          (needs yfinance; caches market data in data/raw/)
 outputs/<script name>/   charts and CSVs each script writes
@@ -57,7 +61,7 @@ requirements.txt         pinned runtime dependencies
 ```
 
 Import from the packages directly, for example
-`from bonds.valuation import bond_value` or `from fred.fred_api import get_series`.
+`from bonds.valuation import bond_price` or `from fred.fred_api import get_series`.
 Do not add `sys.path` hacks or `from src. ...` imports.
 
 ## Conventions
@@ -79,7 +83,7 @@ Pricing
   supported.
 - Coupon dates count back from maturity in 1/freq-year steps, so the first period
   can be short.
-- Currently uses **dirty** pricing in `bond_value()` and `present_value()`(accrued interest is not removed).
+- Currently uses **dirty** pricing in `bond_price()` and `present_value()`(accrued interest is not removed).
   A payment due on the valuation date counts as already paid, so the dirty price drops by the
   coupon that day; `scripts/sim.py` books the coupon cash on that day to offset it.
 - `Bond(issuer, coupon, maturity, face=100, freq=2, cusip=None, rating=None)`: the issuer
