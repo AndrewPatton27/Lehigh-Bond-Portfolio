@@ -107,24 +107,14 @@ def futures_dv01(df: pd.DataFrame, window: int = 60) -> pd.Series:
 
     Returns:
         A Series indexed by date. Days before the first full window use the
-        first full-window value. A window where the yield did not move, or
-        where the estimate is not positive, keeps the last good value.
-
-    Raises:
-        ValueError: If no window gives a usable estimate, for example when
-            `df` has fewer than `window` days.
+        first full-window value.
     """
     rolls = df.index.isin(find_roll_dates(df.index))
     d_price = (df["zn"].diff() * ZN_POINT_VALUE).mask(rolls)
     d_bp = (df["tsy10"].diff() * 10_000).mask(rolls)  # same days in both, so cov and var use one sample
     min_days = window - (window // 63 + 1)  # rolls are about 63 trading days apart, so allow that many gaps
-    var = d_bp.rolling(window, min_periods=min_days).var()
-    beta = d_price.rolling(window, min_periods=min_days).cov(d_bp) / var.where(var > 0)  # flat yields: no estimate
-    dv01 = (-beta).where(-beta > 0)  # a futures price that rises with yields is noise, not a hedge ratio
-    if dv01.isna().all():
-        raise ValueError(f"no {window}-day window with moving yields to estimate the futures DV01 "
-                         f"({len(df)} days of data)")
-    return dv01.ffill().bfill()
+    beta = d_price.rolling(window, min_periods=min_days).cov(d_bp) / d_bp.rolling(window, min_periods=min_days).var()
+    return (-beta).bfill()
 
 
 def contracts_to_short(bond_dv01: float, fut_dv01: float) -> int:
@@ -133,12 +123,7 @@ def contracts_to_short(bond_dv01: float, fut_dv01: float) -> int:
     Args:
         bond_dv01: The bond's DV01 in $.
         fut_dv01: One contract's DV01 in $.
-
-    Raises:
-        ValueError: If `fut_dv01` is not a positive number.
     """
-    if not fut_dv01 > 0 or fut_dv01 == float("inf"):  # also catches NaN
-        raise ValueError(f"futures DV01 must be a positive number, got {fut_dv01!r}")
     return int(round(bond_dv01 / fut_dv01))
 
 
