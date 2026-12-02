@@ -3,7 +3,7 @@
 import pandas as pd
 
 from .bond import Bond, bond_from_row
-from .tenor import DateLike
+from .tenor import DATE_TYPES
 
 
 class Portfolio:
@@ -27,7 +27,7 @@ class Portfolio:
         """
         self.bonds.extend(bond_from_row(row, face, freq) for _, row in table.iterrows())
 
-    def get_value(self, discount_rate: float, today: DateLike | None = None) -> float:
+    def get_value(self, discount_rate: float, today: DATE_TYPES | None = None) -> float:
         """Return the portfolio value: the sum of each bond's value.
 
         Args:
@@ -39,7 +39,7 @@ class Portfolio:
         """
         return sum(bond.value(discount_rate, today) for bond in self.bonds)
 
-    def get_dv01(self, discount_rate: float, today: DateLike | None = None, epsilon: float = 1e-4) -> float:
+    def get_dv01(self, discount_rate: float, today: DATE_TYPES | None = None, epsilon: float = 1e-4) -> float:
         """Return the portfolio DV01: the sum of each bond's DV01.
 
         Args:

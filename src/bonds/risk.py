@@ -14,7 +14,7 @@ def _modified_duration(cf: pd.DataFrame, yield_to_maturity: float, freq: int) ->
     """
     if yield_to_maturity <= -freq:
         raise ValueError(f"yield must be above -{freq} for {freq}x compounding, got {yield_to_maturity!r}")
-    t = cf["years"].to_numpy()
+    t = cf["t"].to_numpy()
     flows = cf["cash_flow"].to_numpy()
     discounted = flows * (1 + yield_to_maturity / freq) ** (-freq * t)
 
@@ -92,14 +92,8 @@ def dv01(
         raise ValueError(f"epsilon must be positive, got {epsilon!r}")
     BP = 0.0001
     cf = cash_flows(coupon, years, face=face, freq=freq)  # built once for both bumps
-    price_up = present_value(cf, yield_to_maturity + epsilon, freq)
-    price_down = present_value(cf, yield_to_maturity - epsilon, freq)
+    price_up = present_value(cf, yield_to_maturity + epsilon, freq)  # P(y + e)
+    price_down = present_value(cf, yield_to_maturity - epsilon, freq)  # P(y - e)
 
-    # Average dv01 for an increase and a decrease of one basis point (BP)
-    # dv01_up = (price - price_up) * BP / epsilon
-    # dv01_down = (price_down - price) * BP / epsilon
-    # return (dv01_up + dv01_down) / 2
-
-    # The P(y) (price) cancels out
-    # −[P(y+e) − P(y−e)] / (2e) × 0.0001
-    return -(price_up - price_down) / (2*epsilon) * BP
+    slope = (price_up - price_down) / (2 * epsilon)  # dP/dy: price change per 1.00 (100%) of yield, negative
+    return -slope * BP  # DV01: price change per 1bp, positive

@@ -6,9 +6,9 @@ from typing import TypeAlias
 import numpy as np
 import pandas as pd
 
-DateLike: TypeAlias = str | date | datetime | pd.Timestamp | np.datetime64
+DATE_TYPES: TypeAlias = str | date | datetime | pd.Timestamp | np.datetime64
 
-def years_between(start: DateLike, end: DateLike) -> float:
+def years_between(start: DATE_TYPES, end: DATE_TYPES) -> float:
     """Return the exact calendar years from `start` to `end`.
 
     Whole years are counted back from `end` (2026-11-10 to 2031-11-10 is exactly
@@ -38,7 +38,7 @@ def years_between(start: DateLike, end: DateLike) -> float:
     return whole + stub
 
 
-def years_to_maturity(maturity_date: DateLike, today: DateLike | None = None) -> float:
+def years_to_maturity(maturity_date: DATE_TYPES, today: DATE_TYPES | None = None) -> float:
     """Return the exact calendar years from `today` to a maturity date.
 
     Args:
@@ -58,7 +58,7 @@ def years_to_maturity(maturity_date: DateLike, today: DateLike | None = None) ->
     return years_between(today_date, maturity)
 
 
-def _to_date(d: DateLike) -> date:
+def _to_date(d: DATE_TYPES) -> date:
     """Convert a date-like value to a plain `datetime.date`.
 
     Accepts a "YYYY-MM-DD" string, date, datetime, pandas Timestamp or numpy

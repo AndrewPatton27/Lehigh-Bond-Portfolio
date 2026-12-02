@@ -13,16 +13,17 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import brentq
 
-from .tenor import DateLike, years_to_maturity
+from .tenor import DATE_TYPES, years_between, years_to_maturity
 
 # int and float, plus their numpy versions: a plain number, not a date or a string
 NUMBER_TYPES = (int, float, np.integer, np.floating)
+TRADING_DAYS = 252  # used to annualize daily returns
 
 def cash_flows(
     coupon: float,
-    maturity: float | DateLike,
+    maturity: float | DATE_TYPES,
     face: float | None = 100.0,
-    today: DateLike | None = None,
+    today: DATE_TYPES | None = None,
     freq: int = 2,
 ) -> pd.DataFrame:
     """Return a bond's remaining payments, soonest first.
@@ -40,7 +41,7 @@ def cash_flows(
         freq: Coupons per year (1 annual, 2 semiannual, 4 quarterly, 12 monthly).
 
     Returns:
-        A DataFrame with columns `years` (time to each payment) and
+        A DataFrame with columns `t` (years to each payment) and
         `cash_flow` (amount paid, in the units of `face`).
 
     Raises:
@@ -78,14 +79,12 @@ def cash_flows(
     flows = np.full(n, face * coupon / freq)
     flows[-1] += face  # principal is repaid with the last coupon
 
-    return pd.DataFrame({"years": times, "cash_flow": flows})
+    return pd.DataFrame({"t": times, "cash_flow": flows})
 
 def bond_value(
     face_value: float, coupon_rate: float, years_to_maturity: float, discount_rate: float, freq: int = 2
 ) -> float:
     """Value a bond from numbers.
-
-    To value a row of the bond table, use bond_value_from_series().
 
     Args:
         face_value: Face value of the position.
@@ -106,48 +105,45 @@ def bond_value(
     cf = cash_flows(coupon_rate, years_to_maturity, face=face_value, freq=freq)
     return present_value(cf, discount_rate, compounding=freq)
 
-def bond_value_from_series(bond: pd.Series, discount_rate: float, today: DateLike | None = None, freq: int = 2) -> float:
-    """Value one row of the bond table, per 100 face.
-
-    Args:
-        bond: A row from load_bonds() with `Coupon` (decimal) and `Maturity Date`.
-        discount_rate: Yield as a decimal. Compounds `freq` times a year.
-        today: Valuation date. Defaults to the current date.
-        freq: Coupons per year. Defaults to 2.
-
-    Returns:
-        The dirty price of the bond, per 100 face.
-    """
-    cf = cash_flows(bond["Coupon"], bond["Maturity Date"], today=today, freq=freq)
-    return present_value(cf, discount_rate, compounding=freq)
-
 def present_value(cf: pd.DataFrame, ytm: float, compounding: int = 2) -> float:
     """Discount cash flows to today and sum them: the bond's dirty price.
 
+    This is the bond price formula
+
+        P = C / (1 + y/m)^1 + C / (1 + y/m)^2 + ... + (C + F) / (1 + y/m)^N
+
+    where C is the coupon paid each period, F is the face value repaid with the
+    last coupon, y is the yield, m is the compounding frequency and N is the
+    number of periods. Each term is one payment divided by its discount factor.
+
     Args:
-        cf: DataFrame from cash_flows() with `years` and `cash_flow` columns.
+        cf: DataFrame from cash_flows() with `t` and `cash_flow` columns.
         ytm: Yield as a decimal (0.05 means 5%).
         compounding: Yield compounding per year (1 annual, 2 semiannual,
             4 quarterly, 12 monthly). This is separate from the coupon
             frequency set by cash_flows(freq=...).
 
     Returns:
-        Present value as a float: sum(CF * (1 + y/m) ** (-m * t)).
+        The price P: the sum of every payment's present value.
 
     Raises:
         ValueError: If `compounding` is not a positive number, or if
             `ytm <= -compounding` (the discount factor is not defined).
     """
-    t = cf["years"].to_numpy(dtype=float)
-    flows = cf["cash_flow"].to_numpy(dtype=float)
-
     if not isinstance(compounding, NUMBER_TYPES) or compounding <= 0:
         raise ValueError(f"compounding must be a positive number, got {compounding!r}")
     if ytm <= -compounding:  # 1 + ytm / compounding would be 0 or less
         raise ValueError(f"yield must be above -{compounding} for {compounding}x compounding, got {ytm!r}")
-    factors = (1 + ytm / compounding) ** (-compounding * t)
 
-    return float((flows * factors).sum())
+    t = cf["t"].to_numpy(dtype=float)  # when each payment arrives, in years
+    payments = cf["cash_flow"].to_numpy(dtype=float)  # C each period, plus F in the last one
+
+    periods = compounding * t  # k: the number of compounding periods until each payment
+    period_yield = ytm / compounding  #  y/m
+    discount_factors = 1 / (1 + period_yield) ** periods  # 1 / (1 + y/m)^k
+
+    present_values = payments * discount_factors  # each payment's value today
+    return float(present_values.sum())  # P
 
 
 def ytm(price: float, coupon: float, years: float, face: float = 100, freq: int = 2) -> float:
@@ -180,3 +176,28 @@ def ytm(price: float, coupon: float, years: float, face: float = 100, freq: int 
         return brentq(price_difference, -0.9999, 100)
     except ValueError:
         raise ValueError(f"no yield between -99.99% and 10000% gives price {price!r}") from None
+
+
+def sharpe_ratio(out: pd.DataFrame, column: str) -> float:
+    """Return the annualized Sharpe ratio of a cumulative P&L column.
+
+    Each day's return is its P&L divided by the bond's value at the start of the
+    day. The risk-free return for the same period, using years_between(), is subtracted. Futures
+    margin and financing are ignored, so portfolios with the same bond use the
+    same capital.
+
+    Args:
+        out: A DataFrame indexed by date with `value` (the bond's $ value), `rf`
+            (the annual risk-free rate as a decimal) and the cumulative P&L column.
+        column: The name of the cumulative P&L column, such as `"hedged"`.
+
+    Returns:
+        The mean daily excess return divided by its standard deviation, times
+        the square root of TRADING_DAYS.
+    """
+    capital = out["value"].shift(1)
+    dates = out.index
+    years = pd.Series([np.nan] + [years_between(a, b) for a, b in zip(dates[:-1], dates[1:])], index=dates)
+    rf_return = out["rf"].shift(1) * years  # the annual risk-free rate over the years since the previous row
+    excess = (out[column].diff() / capital - rf_return).dropna()
+    return float(excess.mean() / excess.std() * np.sqrt(TRADING_DAYS))
