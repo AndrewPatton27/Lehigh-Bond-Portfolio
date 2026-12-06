@@ -98,3 +98,5 @@ Errors
 Data and secrets
 - API keys live only in `.env`.
 - `*.csv` is git-ignored
+
+Brian: https://github.com/bbrianb/Bond-Hedge-Project
