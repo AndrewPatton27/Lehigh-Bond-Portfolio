@@ -22,10 +22,10 @@ commit a real key.
 Run a script from the repo root, for example:
 
 ```
-python scripts/spreads.py
+python scripts/sims/run_sim.py
 ```
 
-Scripts save their output to `outputs/<script name>/`.
+Scripts save their output to `outputs/<folder>/<script name>/`. `scripts/README.md` lists every script.
 
 ## File structure
 
@@ -39,25 +39,37 @@ src/                     installable packages (pip install -e .)
     risk.py              modified_duration(), dv01() (reprice), dv01_linear() (duration approx.)
     tenor.py             years_between(), years_to_maturity()
     data.py              load_bonds(): read the bond table CSV
+    credit.py            implied_default_probability(): default odds implied by a credit spread
   fred/
     fred_api.py          FRED helper: get_series(), get_latest(), get_dataset(), clean_dataset(), ...
   rates/
     treasury_curve.py    treasury_curve(), treasury_yield(), spread()
-scripts/                 runnable analysis scripts
-  spreads.py             corporate OAS by rating
-  yield-curve.py         latest Treasury yield curve
-  t_rates.py             5Y/10Y Treasury yields and SOFR (percent-format, "# %%" cells)
-  bonds_live_demo.py     price vs yield demo (percent-format)
-  1msimulation.py        hedged vs unhedged historical results for one bond
-  synthetic_hedge_simulation.py  four-year bond and futures hedge on synthetic data
-  zn.py                  download ZN=F futures prices (yfinance)
-  ytm_test.py            quick ytm() round-trip check
-  sim.py                 hedges one corporate bond with ZF futures; hedged vs unhedged P&L
-                         and total portfolio value (bond + coupon cash, with and without
-                         futures). Same bond, dates, yield (DGS5 + Moody's BAA10Y spread)
-                         and rebalancing as 1msimulation.py, plus handling of the quarterly
-                         ZF=F contract rolls. (needs yfinance; caches market data in data/raw/)
-outputs/<script name>/   charts and CSVs each script writes
+  sim/                   hedge simulation library (used by the scripts in scripts/sims/)
+    market.py            load_market_data(): Treasury yield, spreads, T-bill rate, futures prices and
+                         (optional) the Treasury curve, cached in data/raw/
+    curve.py             CURVE_TENORS, DEFAULT_CURVE (3M to 30Y FRED series), curve_yield(): Treasury
+                         yield at any maturity by linear interpolation
+    futures.py           FuturesContract, ZF and ZN, find_roll_dates(), futures_dv01(), contracts_to_short()
+    portfolio.py         Position (bond + spread series), SimPortfolio, portfolio_from_table()
+    engine.py            HedgeConfig, HedgeSimulation.run(start=None): daily hedged vs unhedged P&L
+                         (start: earlier rows only feed the futures DV01 estimate; rolls cost 2 trades);
+                         with curve_series set, each bond is priced at the curve yield at its remaining
+                         maturity plus its spread
+    report.py            stats_table(), pnl_sources(), hedge_effectiveness(), summarize()
+scripts/                 runnable scripts (see scripts/README.md)
+  sims/
+    run_sim.py           hedges one made-up corporate bond with ZF futures; hedged vs unhedged P&L and
+                         total portfolio value. Same bond, dates and rebalancing as 1msimulation.py, but
+                         priced off the Treasury curve at the bond's remaining maturity (set
+                         CURVE_SERIES = None to price off DGS5 like 1msimulation.py), with the
+                         quarterly ZF=F contract rolls handled and charged as trades (CHARGE_ROLLS)
+    example_sim.py       hedges a made-up portfolio of bonds with ZF futures on synthetic data (no downloads, no API key)
+    finance_findings.py  re-runs the Finance team's AT&T 4.35% 2029 ZN-hedged backtest (2022, Jan-Jun
+                         2020, March 2020) and checks their market findings against FRED
+    1msimulation.py      hedged vs unhedged historical results for one bond
+  plots/                 spreads.py (corporate OAS by rating), yield-curve.py, t_rates.py (5Y/10Y and SOFR)
+  tests/                 bonds_live_demo.py (price vs yield), ytm_test.py (ytm() check), zn.py (ZN=F prices)
+outputs/<folder>/<script name>/   charts and CSVs each script writes
 pyproject.toml           package config (setuptools, src layout)
 requirements.txt         pinned runtime dependencies
 .env.example             template for .env
@@ -88,7 +100,7 @@ Pricing
   can be short.
 - Currently uses **dirty** pricing in `bond_price()` and `present_value()`(accrued interest is not removed).
   A payment due on the valuation date counts as already paid, so the dirty price drops by the
-  coupon that day; `scripts/sim.py` books the coupon cash on that day to offset it.
+  coupon that day; `src/sim/engine.py` books the coupon cash on that day to offset it.
 - `Bond(issuer, coupon, maturity, face=100, freq=2, cusip=None, rating=None)`: the issuer
   comes first and the constructor validates its inputs. `bond.name` gives a label such as
   `"Example Corp 4.5% 2032"`.
