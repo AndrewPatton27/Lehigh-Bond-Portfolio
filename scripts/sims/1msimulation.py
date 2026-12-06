@@ -26,7 +26,7 @@ COST_PER_CONTRACT = 2.50
 START_DATE = "2020-01-02"
 END_DATE = "2025-01-02"
 
-OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs" / Path(__file__).stem
+OUTPUT_DIR = Path(__file__).resolve().parents[2] / "outputs" / Path(__file__).parent.name / Path(__file__).stem
 
 
 def load_market_data(start=START_DATE, end=END_DATE):

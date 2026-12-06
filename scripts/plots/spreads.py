@@ -23,7 +23,7 @@ def main() -> None:
     ax.tick_params("x", rotation=45)
     ax.grid(alpha=0.4)
     fig.legend(loc="outside lower center")
-    out_dir = Path(__file__).resolve().parents[1] / "outputs" / Path(__file__).stem
+    out_dir = Path(__file__).resolve().parents[2] / "outputs" / Path(__file__).parent.name / Path(__file__).stem
     out_dir.mkdir(parents=True, exist_ok=True)
     plt.savefig(out_dir / "spreads.png")
     plt.show()

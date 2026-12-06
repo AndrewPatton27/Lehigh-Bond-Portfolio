@@ -28,7 +28,7 @@ def main() -> None:
     plt.ylabel("Yield (%)")
     plt.title(f"US Treasury Yield Curve, {latest_date:%Y-%m-%d}")
     plt.grid(alpha=0.3)
-    out_dir = Path(__file__).resolve().parents[1] / "outputs" / Path(__file__).stem
+    out_dir = Path(__file__).resolve().parents[2] / "outputs" / Path(__file__).parent.name / Path(__file__).stem
     out_dir.mkdir(parents=True, exist_ok=True)
     plt.savefig(out_dir / "yield-curve.png")
     plt.show()
