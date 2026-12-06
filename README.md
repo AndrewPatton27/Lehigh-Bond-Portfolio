@@ -52,8 +52,11 @@ scripts/                 runnable analysis scripts
   synthetic_hedge_simulation.py  four-year bond and futures hedge on synthetic data
   zn.py                  download ZN=F futures prices (yfinance)
   ytm_test.py            quick ytm() round-trip check
-  sim.py                 hedges one corporate bond with ZN futures; hedged vs unhedged P&L
-                         (needs yfinance; caches market data in data/raw/)
+  sim.py                 hedges one corporate bond with ZF futures; hedged vs unhedged P&L
+                         and total portfolio value (bond + coupon cash, with and without
+                         futures). Same bond, dates, yield (DGS5 + Moody's BAA10Y spread)
+                         and rebalancing as 1msimulation.py, plus handling of the quarterly
+                         ZF=F contract rolls. (needs yfinance; caches market data in data/raw/)
 outputs/<script name>/   charts and CSVs each script writes
 pyproject.toml           package config (setuptools, src layout)
 requirements.txt         pinned runtime dependencies
