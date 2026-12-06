@@ -10,4 +10,6 @@ __pycache__/
 *.csv
 
 tests/
+!scripts/tests/
+!outputs/tests/
 *.egg-info/

@@ -1,4 +1,4 @@
-# Percent-format script (cells start with "# %%"): run it top to bottom with `python scripts/t_rates.py`,
+# Percent-format script (cells start with "# %%"): run it top to bottom with `python scripts/plots/t_rates.py`,
 # or cell by cell in VS Code / Spyder / PyCharm.
 
 # %% [markdown]
@@ -8,7 +8,7 @@
 # align them by date, and save a CSV plus plots.
 #
 # If `SAVE_DATA = True` outputs:
-# (written to outputs/t_rates/)
+# (written to outputs/plots/t_rates/)
 # - treasury_sofr.csv           columns: date, UST_5Y, UST_10Y, SOFR (percent)
 # - treasury_sofr_levels.png    all three series
 # - treasury_sofr_slope.png     10Y minus 5Y yield spread
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from fred.fred_api import clean_dataset, get_dataset, report_missing
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 import pandas as pd
 from matplotlib import pyplot as plt
@@ -42,7 +42,7 @@ START_DATE = "2018-04-03"
 END_DATE = None  # None = latest available
 FFILL = 0    # Number of days to interpulate
 
-OUTPUT_DIR = ROOT / "outputs" / Path(__file__).stem
+OUTPUT_DIR = ROOT / "outputs" / Path(__file__).parent.name / Path(__file__).stem
 
 # %% [markdown]
 # ## 1. Fetch the three series and align them by date

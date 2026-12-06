@@ -1,4 +1,4 @@
-# Percent-format script (cells start with "# %%"): run it top to bottom with `python scripts/bonds_live_demo.py`,
+# Percent-format script (cells start with "# %%"): run it top to bottom with `python scripts/tests/bonds_live_demo.py`,
 # or cell by cell in VS Code / Spyder / PyCharm.
 
 # %% [markdown]
@@ -90,7 +90,7 @@ plt.xlabel("Market yield (%)"); plt.ylabel("Price ($)")
 plt.title("Yields v. Price")
 plt.legend()
 from pathlib import Path
-out_dir = Path(__file__).resolve().parents[1] / "outputs" / Path(__file__).stem
+out_dir = Path(__file__).resolve().parents[2] / "outputs" / Path(__file__).parent.name / Path(__file__).stem
 out_dir.mkdir(parents=True, exist_ok=True)
 plt.savefig(out_dir / "price_vs_yield.png", dpi=150)
 plt.show()
