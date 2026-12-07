@@ -1,10 +1,15 @@
+"""Plot the latest US Treasury yield curve from FRED and save the chart.
+
+Output: outputs/plots/yield_curve/yield-curve.png. Uses the FRED API (needs FRED_API_KEY).
+"""
+
 from pathlib import Path
 import pandas as pd
 from matplotlib import pyplot as plt
 from fred.fred_api import get_latest
 
 def main() -> None:
-    # Plot the latest US Treasury yield curve and save the chart.
+    """Fetch the latest curve points, plot them on a log maturity axis, and save the chart."""
     maturities = {
         "DGS1MO": 1/12, "DGS3MO": 1/4, "DGS6MO": 1/2,
         "DGS1": 1, "DGS2": 2, "DGS3": 3, "DGS5": 5,
@@ -15,7 +20,6 @@ def main() -> None:
     curves: pd.DataFrame = pd.concat([get_latest(i, n=10) for i in maturities], axis=1)
     curves = curves.dropna()
 
-    print(type(curves))
     print(curves)
 
     latest_date = curves.index.max()

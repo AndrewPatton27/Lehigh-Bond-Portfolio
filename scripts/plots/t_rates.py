@@ -10,8 +10,9 @@
 # If `SAVE_DATA = True` outputs:
 # (written to outputs/plots/t_rates/)
 # - treasury_sofr.csv           columns: date, UST_5Y, UST_10Y, SOFR (percent)
-# - treasury_sofr_levels.png    all three series
+# - treasury_sofr_levels.png    5Y and 10Y Treasury and SOFR levels
 # - treasury_sofr_slope.png     10Y minus 5Y yield spread
+# - treasury_sofr_overlay.png   levels (left axis) with the spread (right axis)
 
 # %%
 SAVE_DATA = True
@@ -40,19 +41,20 @@ SERIES = {
 # SOFR only starts on 2018-04-03; the first date of the FRED 5Y and 10Y series (DGS5, DGS10) is 1962-01-02
 START_DATE = "2018-04-03"
 END_DATE = None  # None = latest available
-FFILL = 0    # Number of days to interpulate
+FFILL = 0    # Forward-fill limit in clean_dataset (rows); 0 = no fill, leftover gaps are dropped
 
 OUTPUT_DIR = ROOT / "outputs" / Path(__file__).parent.name / Path(__file__).stem
 
 # %% [markdown]
 # ## 1. Fetch the three series and align them by date
+# Gaps are left as NaN here; step 2 applies the forward-fill limit.
 
 # %%
-data = get_dataset(SERIES, START_DATE, END_DATE, FFILL)
+data = get_dataset(SERIES, START_DATE, END_DATE)
 
 # %% [markdown]
 # ## 2. Check coverage and gaps, then clean
-# Common date range, short gaps filled, no NaNs.
+# Common date range; gaps up to FFILL rows forward-filled, dates still missing dropped; no NaNs.
 
 # %%
 report_missing(data)
@@ -68,7 +70,7 @@ print(data.tail())
 # %%
 if SAVE_DATA:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    csv_path = OUTPUT_DIR / "t-bill_data.csv"
+    csv_path = OUTPUT_DIR / "treasury_sofr.csv"
     data.to_csv(csv_path)
     print(f"Saved {csv_path}")
 
@@ -78,7 +80,7 @@ if SAVE_DATA:
 # %% [markdown]
 # ### plot_treasury_yields_and_sofr(data)
 # Plots every column of `data` (UST_5Y, UST_10Y, SOFR, in percent) on one chart.
-# If `SAVE_DATA` is True, also saves `output/T-bill_5y_and_10y_yeilds.png` at 150 dpi.
+# If `SAVE_DATA` is True, also saves `outputs/plots/t_rates/treasury_sofr_levels.png` at 150 dpi.
 
 # %%
 def plot_treasury_yields_and_sofr(data: pd.DataFrame) -> None:
@@ -94,7 +96,7 @@ def plot_treasury_yields_and_sofr(data: pd.DataFrame) -> None:
     fig.tight_layout()
     
     if SAVE_DATA:
-        fig.savefig(OUTPUT_DIR / "T-bill_5y_and_10y_yeilds.png", dpi=150)
+        fig.savefig(OUTPUT_DIR / "treasury_sofr_levels.png", dpi=150)
 
     plt.show()
     
@@ -103,7 +105,7 @@ plot_treasury_yields_and_sofr(data)
 # %% [markdown]
 # ### plot_10y_minus_5y_spread(data)
 # Plots `UST_10Y - UST_5Y` in percentage points with a line at zero. Below zero means the 5Y yields more than the 10Y (inverted curve).
-# Needs `UST_10Y` and `UST_5Y` columns. If `SAVE_DATA` is True, also saves `output/T-bill_10y-5y_spread.png` at 150 dpi.
+# Needs `UST_10Y` and `UST_5Y` columns. If `SAVE_DATA` is True, also saves `outputs/plots/t_rates/treasury_sofr_slope.png` at 150 dpi.
 
 # %%
 def plot_10y_minus_5y_spread(data: pd.DataFrame) -> None:
@@ -119,7 +121,7 @@ def plot_10y_minus_5y_spread(data: pd.DataFrame) -> None:
     fig.tight_layout()
 
     if SAVE_DATA:
-        fig.savefig(OUTPUT_DIR / "T-bill_10y-5y_spread.png", dpi=150)
+        fig.savefig(OUTPUT_DIR / "treasury_sofr_slope.png", dpi=150)
         
     plt.show()
 
@@ -128,7 +130,7 @@ plot_10y_minus_5y_spread(data)
 # %% [markdown]
 # ### plot_yields_sofr_and_spread_overlay(data)
 # Plots the three series on the left axis and the 10Y - 5Y spread on a right axis, so the spread is not squashed against the yield levels. One legend covers both axes.
-# If `SAVE_DATA` is True, also saves `output/T-bill_spread_and_yeild_overlay.png` at 150 dpi.
+# If `SAVE_DATA` is True, also saves `outputs/plots/t_rates/treasury_sofr_overlay.png` at 150 dpi.
 
 # %%
 def plot_yields_sofr_and_spread_overlay(data: pd.DataFrame) -> None:
@@ -157,7 +159,7 @@ def plot_yields_sofr_and_spread_overlay(data: pd.DataFrame) -> None:
     fig.tight_layout()
 
     if SAVE_DATA:
-        fig.savefig(OUTPUT_DIR / "T-bill_spread_and_yeild_overlay.png", dpi=150)
+        fig.savefig(OUTPUT_DIR / "treasury_sofr_overlay.png", dpi=150)
     
     plt.show()
 

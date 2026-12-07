@@ -1,4 +1,16 @@
-"""Compare hedged and unhedged historical results for one corporate bond."""
+"""Compare hedged and unhedged historical results for one corporate bond.
+
+This is Brian's original sim, kept for reference. It is superseded by
+`run_sim.py`. Known limits of this version:
+
+- It books the futures contract-roll gaps (Yahoo's continuous ZF=F series
+  jumps when the contract rolls) as hedge P&L.
+- It includes roll days in the DV01 regression, so roll jumps can distort
+  the futures DV01 estimate.
+
+The `sim` package engine handles both of these (roll-day masking in
+`sim.futures`, and roll charges via `HedgeConfig.charge_rolls`).
+"""
 
 from math import isfinite
 from pathlib import Path
@@ -107,7 +119,7 @@ def run_sim(
 
     The first market observation is treated as the purchase date. The bond's
     market yield is the five-year Treasury yield plus the Moody's Baa/10-year
-    Treasury spread proxy. ZN futures are rebalanced using a rolling DV01
+    Treasury spread proxy. ZF futures are rebalanced using a rolling DV01
     estimate, with the position held before each close earning that day's P&L.
     """
     required = {"treasury_yield", "credit_spread", "futures_price"}
