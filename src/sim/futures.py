@@ -5,9 +5,53 @@ ZF (5-year) and ZN (10-year) are the two CME contracts the simulation can hedge 
 
 from dataclasses import dataclass
 
+from datetime import datetime
+
 import pandas as pd
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar,
+    GoodFriday,
+    Holiday,
+    USLaborDay,
+    USMartinLutherKingJr,
+    USMemorialDay,
+    USPresidentsDay,
+    USThanksgivingDay,
+    nearest_workday,
+    sunday_to_monday,
+)
+from pandas.tseries.offsets import CustomBusinessDay
+
+
+class CMEHolidayCalendar(AbstractHolidayCalendar):
+    """Days CME Treasury futures do not trade, as an approximation of the CME calendar.
+
+    Differs from the US federal calendar in three ways: Good Friday is a holiday (CME is
+    closed), Columbus Day and Veterans Day are not (Treasury futures trade on them), and
+    Juneteenth is a holiday from 2022. Holidays that fall on a weekend are observed on the
+    nearest weekday, except New Year's Day: a Saturday 1 January is observed on no weekday
+    (CME trades Friday 31 December, so the Friday stays open), and a Sunday moves to Monday.
+    Not an exact CME calendar: early closes and one-off closures are missing.
+    """
+
+    rules = [
+        Holiday("New Year's Day", month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr,
+        USPresidentsDay,
+        GoodFriday,
+        USMemorialDay,
+        Holiday("Juneteenth", month=6, day=19, start_date=datetime(2022, 1, 1), observance=nearest_workday),
+        Holiday("Independence Day", month=7, day=4, observance=nearest_workday),
+        USLaborDay,
+        USThanksgivingDay,
+        Holiday("Christmas", month=12, day=25, observance=nearest_workday),
+    ]
+    start_date = pd.Timestamp("2000-01-01")  # the default range (1970-2030) would miss later roll dates
+    end_date = pd.Timestamp("2050-12-31")
+
 
 ZN_ROLL_OFFSET = 6  # the front month expires 7 business days before the last business day of Mar, Jun, Sep, Dec, and the series switches the next day, so the roll is 6 trading days before the last one
+ZN_CALENDAR = CustomBusinessDay(calendar=CMEHolidayCalendar())  # business days on the CME Treasury calendar (approximate, see CMEHolidayCalendar)
 ROLL_RULES = ("quarter_start", "zn")
 
 
@@ -54,6 +98,36 @@ ZF = FuturesContract("ZF=F", "DGS5", 1_000, "quarter_start")
 ZN = FuturesContract("ZN=F", "DGS10", 1_000, "zn")
 
 
+def _zn_roll_dates(index: pd.DatetimeIndex) -> list[pd.Timestamp]:
+    """Return the ZN roll day of each Mar, Jun, Sep and Dec in `index`, counted on a business-day calendar.
+
+    The roll is ZN_ROLL_OFFSET business days before the month's last business day. It is
+    then mapped to the first data row on or after that date. Counting on the calendar, not
+    on the data rows, means a missing row near month-end does not move the roll.
+
+    Args:
+        index: The trading days of the data.
+
+    Returns:
+        The roll days, one per quarter-end month the data reaches the roll date in. A month
+        is skipped if the data ends before its calendar roll date, if no row falls in the
+        month on or after it, or if the roll row is the first row of `index`.
+    """
+    rolls = []
+    quarter_months = sorted({(y, m) for y, m in zip(index.year, index.month) if m % 3 == 0})
+    for year, month in quarter_months:
+        month_end = pd.Timestamp(year=year, month=month, day=1) + pd.offsets.MonthEnd(0)
+        last_bday = ZN_CALENDAR.rollback(month_end)  # the last business day on the calendar, not the last data row
+        roll_date = last_bday - ZN_ROLL_OFFSET * ZN_CALENDAR
+        if index[-1] < roll_date:  # the data stops before the roll, so the roll is not in the data
+            continue
+        in_month = index[(index >= roll_date) & (index.year == year) & (index.month == month)]
+        if len(in_month) == 0 or in_month[0] == index[0]:  # no row to roll on, or nothing held before it
+            continue
+        rolls.append(in_month[0])
+    return rolls
+
+
 def find_roll_dates(index: pd.DatetimeIndex, rule: str = "quarter_start") -> pd.DatetimeIndex:
     """Return the days a continuous futures series switches to the next contract.
 
@@ -72,8 +146,11 @@ def find_roll_dates(index: pd.DatetimeIndex, rule: str = "quarter_start") -> pd.
             was ordinary. Weak quarters (2023-04, 2024-01) had small contract gaps.
         "zn" (ZN=F): the front month expires 7 business days before the last business
             day of Mar, Jun, Sep and Dec, and the series switches on the next trading
-            day. The roll day is ZN_ROLL_OFFSET trading days before the month's last
-            trading day.
+            day. The roll day is ZN_ROLL_OFFSET business days before the month's last
+            business day, counted on CMEHolidayCalendar (an approximation of the CME
+            calendar: Good Friday is a holiday, Columbus and Veterans Day are not). The
+            roll is the first data row on or after that date, so a missing row does not
+            move it.
 
     Args:
         index: The trading days of the data.
@@ -82,8 +159,8 @@ def find_roll_dates(index: pd.DatetimeIndex, rule: str = "quarter_start") -> pd.
     Returns:
         The roll days. For "quarter_start": the first trading day of each Jan, Apr, Jul
         and Oct in `index`. The first day of `index` is skipped, since there is no
-        previous close to jump from. For "zn": one per complete quarter-end month in
-        `index`.
+        previous close to jump from. For "zn": one per quarter-end month whose calendar
+        roll date the data reaches (see the rule above).
 
     Raises:
         ValueError: If `rule` is unknown.
@@ -92,13 +169,7 @@ def find_roll_dates(index: pd.DatetimeIndex, rule: str = "quarter_start") -> pd.
         rolls = [days.iloc[0] for (_, month), days in index.to_series().groupby([index.year, index.month])
                  if month % 3 == 1 and days.iloc[0] != index[0]]
     elif rule == "zn":
-        rolls = []
-        for (_, month), days in index.to_series().groupby([index.year, index.month]):
-            # skip the months that are not Mar, Jun, Sep or Dec, and a final month the data stops more than 4 days before
-            if month % 3 != 0 or days.iloc[-1] + pd.Timedelta(days=4) < days.iloc[-1] + pd.offsets.MonthEnd(0):
-                continue
-            if len(days) > ZN_ROLL_OFFSET:
-                rolls.append(days.iloc[-1 - ZN_ROLL_OFFSET])
+        rolls = _zn_roll_dates(index)
     else:
         raise ValueError(f"unknown roll rule {rule!r}, use 'quarter_start' or 'zn'")
     return pd.DatetimeIndex(rolls)
