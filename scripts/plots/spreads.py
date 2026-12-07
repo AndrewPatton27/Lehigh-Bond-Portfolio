@@ -12,7 +12,6 @@ def main() -> None:
     curves: pd.DataFrame = pd.concat([get_series(i).rename(get_series_info(i)["title"]) for i in series_ids], axis=1)
     curves = curves.dropna()
 
-    print(type(curves))
     print(curves)
 
     fig, ax = plt.subplots(layout="constrained")

@@ -13,9 +13,9 @@ AT&T proxy caveat: the team used AT&T's own Bloomberg yield. We have no bond-lev
 bond's spread is BAA10Y moved up or down so it equals AT&T's reported spread on an anchor date. The
 day-to-day changes are Baa's. Results will differ most in March 2020, when AT&T's spread blew out
 far more than Baa's. Two more proxy caveats:
-- The Jan-Jun 2020 and March 2020 periods use the 2020-02-21 anchor, which is inside the Jan-Jun
-  window. It only sets the spread LEVEL (a constant shift); daily changes are Baa's, so there is no
-  path look-ahead. It was the only AT&T spread the team had reported before March 2020.
+- The Jan-Jun 2020 and March 2020 periods share one anchor date, which is inside the Jan-Jun window.
+  It only sets the spread LEVEL (a constant shift); daily changes are Baa's, so there is no path
+  look-ahead.
 - BAA10Y is Baa minus the 10-year Treasury, and Moody's Baa is a long-maturity index. The bond is
   priced near the 7-year point, so changes in the 7s10s slope leak into the spread P&L.
 
@@ -39,17 +39,8 @@ from pandas.tseries.holiday import USFederalHolidayCalendar
 from bonds.bond import Bond
 from bonds.credit import implied_default_probability
 from fred.fred_api import FredError, get_dataset
-from sim import (
-    DEFAULT_CURVE,
-    ZN,
-    HedgeConfig,
-    HedgeSimulation,
-    Position,
-    SimPortfolio,
-    hedge_effectiveness,
-    load_market_data,
-    summarize,
-)
+from sim import DEFAULT_CURVE, ZN, HedgeConfig, load_market_data, summarize
+from sim.backtest import anchored_spread, backtest_table, load_team_numbers, run_period
 
 # ---- settings: edit these ----------------------------------------------------------------------------
 BOND = Bond("AT&T", 0.0435, "2029-03-01", face=10_000_000, cusip="00206RHJ4", rating="BBB")
@@ -57,34 +48,26 @@ FUTURES = ZN  # 10-year Treasury future, the one the team hedged with
 REBALANCE_EVERY = 21  # trading days between hedge rebalances
 COST_PER_CONTRACT = 9.0  # $ per contract traded, each side
 CURVE_SERIES = DEFAULT_CURVE  # prices the bond at its remaining maturity off the Treasury curve
+CONFIG = HedgeConfig(FUTURES, REBALANCE_EVERY, COST_PER_CONTRACT, curve_series=CURVE_SERIES)
 # Proxy: the team used AT&T's own Bloomberg yield. We have no bond-level prices, so the bond's spread is
-# BAA10Y moved up or down so it equals AT&T's reported spread on an anchor date. The anchor 2020-02-21 is
-# inside the Jan-Jun 2020 window but only sets the level (no path look-ahead). BAA10Y = Baa - 10Y, and the
-# bond is priced near 7 years, so 7s10s slope moves leak into the spread P&L (see the module docstring).
+# BAA10Y moved up or down so it equals AT&T's reported spread on an anchor date (sim.backtest.anchored_spread).
+# The anchor only sets the level (no path look-ahead). BAA10Y = Baa - 10Y, and the bond is priced near
+# 7 years, so 7s10s slope moves leak into the spread P&L (see the module docstring).
 SPREAD_SERIES = "BAA10Y"
-# period name -> (start, end, anchor date, AT&T spread on the anchor date as a decimal)
-PERIODS = {
-    "2022": ("2022-01-03", "2022-12-30", "2022-01-03", 0.0105),
-    "Jan-Jun 2020": ("2020-01-02", "2020-06-30", "2020-02-21", 0.0125),
-    "March 2020": ("2020-03-02", "2020-03-31", "2020-02-21", 0.0125),
-}
-# The team's reported results (decimals), from context/backtest_results.md.
-REPORTED = {
-    "2022": {"unhedged_return": -0.108, "hedged_return": 0.016, "variance_cut": 0.72,
-             "futures_offset": 0.95, "yield_variance_removed": 0.94},
-    "Jan-Jun 2020": {"unhedged_return": 0.067, "hedged_return": -0.040, "variance_cut": 0.02,
-                     "futures_offset": 1.10, "yield_variance_removed": 0.91},
-    "March 2020": {"unhedged_return": -0.056, "hedged_return": -0.094, "variance_cut": 0.10,
-                   "futures_offset": 1.19, "yield_variance_removed": 0.89},
-}
+PROXY_COLUMN = "ATT_PROXY"
+ROOT = Path(__file__).resolve().parents[2]
+# The periods, anchors and the team's reported numbers come from this JSON file. It holds licensed or
+# team-internal numbers, so it is never committed. If it is missing, made-up placeholders are used.
+TEAM_NUMBERS_FILE = ROOT / "data" / "processed" / "finance_team_bloomberg_anchors.json"
+# PERIODS: period name -> (start, end, anchor date, spread on the anchor date as a decimal).
+# REPORTED: period name -> {metric: the team's value as a decimal}. PLACEHOLDER: True if the file is missing.
+PERIODS, REPORTED, PLACEHOLDER = load_team_numbers(TEAM_NUMBERS_FILE)
 DATA_START, DATA_END = "2019-09-03", "2022-12-30"  # history before 2020 for the 60-day futures DV01 regression
 FRED_START, FRED_END = "2026-01-01", "2026-12-05"
 FRED_IDS = ("DGS5", "DGS10", "VIXCLS", "BAMLC0A0CM", "DFEDTARL", "DFEDTARU")
 
-ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = ROOT / "outputs" / Path(__file__).parent.name / Path(__file__).stem
 FRED_CACHE = ROOT / "data" / "raw" / f"finance_findings_fred_{FRED_START}_{FRED_END}.csv"
-PROXY_COLUMN = "ATT_PROXY"
 # Tolerances: FRED yields and OAS are in percent, so 1 bp is 0.01. VIX is in index points.
 BP_TOL = 1.0  # bp, for dDGS changes
 PCT_TOL = 0.01  # percentage points, for yields and OAS levels (1 bp)
@@ -95,95 +78,6 @@ SP_BBB_5Y_DEFAULT = 0.0136
 SP_SPEC_GRADE_5Y_DEFAULT = 0.1364
 TEAM_DEFAULT_PROB = 0.080  # 5Y default implied by 100 bp, 40% recovery, as the team reported
 # ------------------------------------------------------------------------------------------------------
-
-
-def proxy_spread(market: pd.DataFrame, anchor_date: str, anchor_spread: float) -> pd.Series:
-    """Return AT&T's proxy spread: BAA10Y shifted so it equals `anchor_spread` on `anchor_date`.
-
-    The daily changes are BAA10Y's. The level is moved up or down by a constant.
-
-    Args:
-        market: Market data with a BAA10Y column (SPREAD_SERIES) on a DatetimeIndex.
-        anchor_date: The date where the proxy is set to `anchor_spread`, such as "2022-01-03".
-        anchor_spread: AT&T's reported spread on the anchor date, as a decimal.
-
-    Returns:
-        The proxy spread as a decimal, named "ATT_PROXY", on the market's index.
-
-    Raises:
-        ValueError: If the anchor date is before the first row of the market data, or the
-            spread has no value on or before the anchor date.
-    """
-    anchor = pd.Timestamp(anchor_date)
-    if anchor < market.index[0]:
-        raise ValueError(f"anchor {anchor_date} is before the market data starts on {market.index[0]:%Y-%m-%d}")
-    base = market[SPREAD_SERIES].asof(anchor)  # last BAA10Y value on or before the anchor
-    if pd.isna(base):
-        raise ValueError(f"no {SPREAD_SERIES} value on or before the anchor {anchor_date}")
-    return (market[SPREAD_SERIES] - base + anchor_spread).rename(PROXY_COLUMN)
-
-
-def run_period(market: pd.DataFrame, name: str) -> pd.DataFrame:
-    """Run the hedged backtest for one period of PERIODS.
-
-    The engine sizes the futures DV01 on all rows up to the period end, so the hedge is on from the
-    first day of the period. The output also stores the proxy spread at the start and end of the
-    period in `out.attrs` (`att_spread_start`, `att_spread_end`, as decimals).
-
-    Args:
-        market: Full market data from load_market_data() for DATA_START to DATA_END.
-        name: A key of PERIODS, such as "2022".
-
-    Returns:
-        The results of HedgeSimulation.run() for the period, one row per trading day. Dependency:
-        backtest_table() reads `att_spread_start` and `att_spread_end` from `out.attrs`, so results
-        must come from this function (not from HedgeSimulation directly).
-
-    Raises:
-        KeyError: If `name` is not a key of PERIODS.
-        ValueError: If the anchor date is before the market data, or the simulation has no
-            data on or after the period start.
-    """
-    start, end, anchor, anchor_spread = PERIODS[name]
-    data = market.copy()
-    data.attrs = dict(market.attrs)  # keep the contract and curve recorded by load_market_data()
-    data[PROXY_COLUMN] = proxy_spread(market, anchor, anchor_spread)
-    data = data.loc[:end]  # rows after the period are not needed
-    portfolio = SimPortfolio([Position(BOND, PROXY_COLUMN)])
-    config = HedgeConfig(FUTURES, REBALANCE_EVERY, COST_PER_CONTRACT, curve_series=CURVE_SERIES)
-    out = HedgeSimulation(portfolio, data, config).run(start=start)
-    out.attrs["att_spread_start"] = float(data[PROXY_COLUMN].asof(pd.Timestamp(start)))
-    out.attrs["att_spread_end"] = float(data[PROXY_COLUMN].asof(pd.Timestamp(end)))
-    return out
-
-
-def backtest_table(results: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """Compare our backtest with the team's reported numbers, one row per period.
-
-    Args:
-        results: Period name -> results from run_period(), keys as in PERIODS. The proxy spread
-            columns read `att_spread_start` and `att_spread_end` from each result's `attrs`, which
-            only run_period() sets.
-
-    Returns:
-        A DataFrame indexed by period. For each REPORTED metric there are `<metric>_ours` and
-        `<metric>_team` columns. Also carry, yield_effect, spread_effect, futures_pnl, cost,
-        contracts_at_start (from hedge_effectiveness()), the `anchor_date` from PERIODS, and the
-        proxy spread at the start and end of the period in bp.
-    """
-    rows = []
-    for name, out in results.items():
-        eff = hedge_effectiveness(out)
-        row = {"period": name, "anchor_date": PERIODS[name][2]}
-        for metric, team_value in REPORTED[name].items():
-            row[f"{metric}_ours"] = eff[metric]
-            row[f"{metric}_team"] = team_value
-        for metric in ("carry", "yield_effect", "spread_effect", "futures_pnl", "cost", "contracts_at_start"):
-            row[metric] = eff[metric]
-        row["proxy_spread_start_bp"] = out.attrs["att_spread_start"] * 10_000
-        row["proxy_spread_end_bp"] = out.attrs["att_spread_end"] * 10_000
-        rows.append(row)
-    return pd.DataFrame(rows).set_index("period")
 
 
 def _row(finding: str, item: str, team_value, our_value, match) -> dict:
@@ -446,24 +340,30 @@ def main() -> None:
 
     A FRED failure prints a warning and the backtest still finishes.
     """
+    if PLACEHOLDER:
+        print("team numbers file not found: using made-up anchors, no team comparison")
     market = load_market_data(DATA_START, DATA_END, SPREAD_SERIES, treasury_series=FUTURES.treasury_series,
                               futures_ticker=FUTURES.ticker, curve_series=CURVE_SERIES)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    results = {}
-    for name in PERIODS:
-        out = run_period(market, name)
-        results[name] = out
+    # Each period gets its own proxy: BAA10Y shifted so it equals the team's anchor spread on the anchor date.
+    results = {"proxy": {}}
+    for name, (start, end, anchor, anchor_spread) in PERIODS.items():
+        spread = anchored_spread(market[SPREAD_SERIES], anchor, anchor_spread, PROXY_COLUMN)
+        results["proxy"][name] = run_period(market, BOND, spread, start, end, CONFIG, "proxy")
+
+    anchors = {name: period[2] for name, period in PERIODS.items()}
+    comparison = backtest_table(results, REPORTED, anchors)
+    comparison.to_csv(OUTPUT_DIR / "backtest_comparison.csv")  # written before the charts
+    print("\nBacktest: ours vs team")
+    print(comparison.T.round(4))
+
+    for name, out in results["proxy"].items():
         slug = name.lower().replace(" ", "_").replace("-", "_")  # "Jan-Jun 2020" -> "jan_jun_2020"
         period_dir = OUTPUT_DIR / slug
         period_dir.mkdir(parents=True, exist_ok=True)
         out.to_csv(period_dir / "sim_results.csv")
-        summarize(out, f"{BOND.name}, {name}", period_dir)
-
-    comparison = backtest_table(results)
-    comparison.to_csv(OUTPUT_DIR / "backtest_comparison.csv")
-    print("\nBacktest: ours vs team")
-    print(comparison.T.round(4))
+        summarize(out, f"{BOND.name}, {name}", period_dir, show=False)
 
     try:
         checks = fred_checks()

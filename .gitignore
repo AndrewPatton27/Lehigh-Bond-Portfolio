@@ -9,7 +9,14 @@ __pycache__/
 # Data
 *.csv
 
-tests/
-!scripts/tests/
-!outputs/tests/
+# Licensed Bloomberg data: never commit
+data/**/*bloomberg*
+outputs/sims/finance_findings_bloomberg/
+share/
+*.xlsx
+*.zip
+
+# Private research scratch (not part of the package)
+research/
+
 *.egg-info/

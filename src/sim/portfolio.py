@@ -17,7 +17,9 @@ from bonds.valuation import NUMBER_TYPES
 # but FRED keeps only 3 years of them since April 2026. This mapping is a placeholder, not a project decision.
 # Caveats (placeholder, not a project decision):
 # - AAA10Y and BAA10Y are Moody's seasoned long-dated Aaa/Baa yields minus the 10-year Treasury (DGS10).
-#   The simulation adds them to a 5-year Treasury yield (DGS5), which mixes maturities.
+#   With curve_series set, the spread is added to the Treasury curve at each bond's remaining maturity;
+#   without it, the spread is added to the futures' Treasury series (DGS5 for ZF), which mixes maturities.
+#   Either way the spread is one number per day for every maturity (a flat credit term structure).
 # - Mapping A to Baa overstates A spreads.
 # - Mapping BB to Baa understates high-yield spreads.
 DEFAULT_SPREAD_BY_RATING = {
@@ -143,9 +145,6 @@ def rating_key(rating: str | None) -> str | None:
     if rating is None or pd.isna(rating):
         return None
     return str(rating).split("/")[0].strip().replace("+", "").replace("-", "")
-
-
-_rating_key = rating_key  # old private name, kept for existing imports
 
 
 def portfolio_from_table(

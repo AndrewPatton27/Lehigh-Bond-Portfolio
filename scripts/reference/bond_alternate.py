@@ -1,3 +1,5 @@
+"""Brian's alternate Bond class, kept for reference. A reference copy: the package does not use it, and nothing imports it."""
+
 import numpy as np
 import pandas as pd
 

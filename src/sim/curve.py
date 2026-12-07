@@ -6,7 +6,7 @@ The credit spread is taken to be the same at every maturity (a flat credit term 
 
 from collections.abc import Sequence
 
-import numpy as np
+from rates.treasury_curve import interp_yield
 
 CURVE_TENORS: dict[str, float] = {  # FRED id -> tenor in years
     "DGS1MO": 1 / 12,
@@ -77,8 +77,4 @@ def curve_yield(yields: Sequence[float], tenors: Sequence[float], years: float) 
     Raises:
         ValueError: If `yields` and `tenors` differ in length, or `tenors` is not strictly ascending.
     """
-    if len(yields) != len(tenors):
-        raise ValueError(f"yields and tenors need the same length, got {len(yields)} and {len(tenors)}")
-    if any(later <= earlier for earlier, later in zip(tenors, tenors[1:])):
-        raise ValueError(f"tenors must be strictly ascending, got {list(tenors)!r}")
-    return float(np.interp(max(years, 0.0), tenors, yields))
+    return interp_yield(yields, tenors, max(years, 0.0))  # the shared helper; a value below 0 reads the first point

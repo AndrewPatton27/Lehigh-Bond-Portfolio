@@ -6,6 +6,7 @@ The downloaded data is cached as CSV, so later runs do not call FRED or Yahoo.
 from collections.abc import Sequence
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from fred.fred_api import clean_dataset, get_dataset
@@ -15,6 +16,92 @@ from .curve import DEFAULT_CURVE, check_curve, curve_columns
 DEFAULT_CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 RESERVED_COLUMNS = ("tsy", "rf", "fut")  # column names load_market_data uses for its own series
 DEFAULT_RF_SERIES = "DGS3MO"  # rf_series default; other values go in the cache name
+RECENT_DAYS = 10  # an end this close to today (or later) may still be growing, so its cache can expire
+STALE_BUSINESS_DAYS = 3  # a cache this many business days behind min(end, today) is downloaded again
+
+
+def _today() -> pd.Timestamp:
+    """Return today's date at midnight. A separate function so tests can set a fake today."""
+    return pd.Timestamp.today().normalize()
+
+
+def _last_complete_date(raw: pd.DataFrame, columns: Sequence[str]) -> pd.Timestamp | None:
+    """Return the last date on which every column is non-NaN, or None if there is no such date.
+
+    A row where Yahoo has a close but a FRED column is still missing is not a complete day, so it
+    does not count as the cache's end.
+
+    Args:
+        raw: The cached data, indexed by date.
+        columns: The columns that must all be non-NaN.
+
+    Returns:
+        The last complete date, or None.
+    """
+    complete = raw.dropna(subset=list(columns))
+    return None if complete.empty else pd.Timestamp(complete.index.max())
+
+
+def _cache_is_stale(raw: pd.DataFrame, end: str, columns: Sequence[str] | None = None) -> bool:
+    """Return True when a recent window's cache ends too long before the data should.
+
+    Only an end within RECENT_DAYS of today, or after it, can still be growing, so only those
+    caches expire. The cache's end is its last date where every column in `columns` is non-NaN
+    (see _last_complete_date), so a day with a missing FRED value does not count. The cache is
+    stale when that date is more than STALE_BUSINESS_DAYS business days before min(end, today),
+    or when there is no complete day at all. Older windows never expire. An end that is not a
+    date (such as a test label) is treated as an old window.
+
+    Args:
+        raw: The cached data, indexed by date.
+        end: The last date asked for, "YYYY-MM-DD".
+        columns: The columns that must all be non-NaN for a day to count. None means every column.
+
+    Returns:
+        True if the cache should be downloaded again.
+    """
+    try:
+        end_ts = pd.Timestamp(end)
+    except (ValueError, TypeError):
+        return False
+    today = _today()
+    if end_ts < today - pd.Timedelta(days=RECENT_DAYS):
+        return False
+    last = _last_complete_date(raw, list(raw.columns) if columns is None else columns)
+    if last is None:
+        return True
+    ref = min(end_ts, today)
+    return int(np.busday_count(last.date(), ref.date())) > STALE_BUSINESS_DAYS
+
+
+def _download_futures(futures_ticker: str, start: str, end: str) -> pd.Series:
+    """Download the futures' daily closes from Yahoo.
+
+    A one-row result stays a Series (squeeze() would turn it into a scalar), and an empty
+    result is an error, not an empty column.
+
+    Args:
+        futures_ticker: Yahoo ticker, such as "ZF=F".
+        start: First date, "YYYY-MM-DD".
+        end: Last date, "YYYY-MM-DD". Yahoo's end is exclusive, so one day is added.
+
+    Returns:
+        The closes as a float Series named `fut`, indexed by naive dates.
+
+    Raises:
+        ValueError: If Yahoo returns no rows for the ticker.
+    """
+    import yfinance as yf  # imported here: only a download needs it, so cached runs do not
+
+    yahoo_end = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+    closes = yf.download(futures_ticker, start=start, end=yahoo_end, auto_adjust=False, progress=False)["Close"]
+    if isinstance(closes, pd.DataFrame):
+        closes = closes.iloc[:, 0]  # one ticker gives one column
+    if not isinstance(closes, pd.Series) or closes.empty:
+        raise ValueError(f"Yahoo returned no closes for {futures_ticker} from {start} to {end}")
+    fut = closes.astype(float)
+    fut.index = pd.to_datetime(fut.index).tz_localize(None)
+    return fut.rename("fut")
 
 
 def _spread_ids(spread_series: str | Sequence[str]) -> list[str]:
@@ -54,7 +141,10 @@ def load_market_data(
     """Return the market data the simulation needs, one row per trading day.
 
     The downloaded data is cached in `cache_dir`, so later runs do not call FRED
-    or Yahoo. rf is the 3-month Treasury bill yield, used as the risk-free rate.
+    or Yahoo. A window that ends within 10 days of today (or later) is downloaded
+    again when its cache stops more than 3 business days before min(end, today), since
+    recent data is still arriving; older windows always use the cache. rf is the 3-month
+    Treasury bill yield, used as the risk-free rate.
     curve_series adds the Treasury curve used to price each bond at its remaining
     maturity (see sim.curve).
 
@@ -104,6 +194,7 @@ def load_market_data(
     cache = cache_dir / (f"sim_market_data_{treasury_series}_{'_'.join(spreads)}_{ticker}_"
                          f"{curve_part}{rf_part}{start}_{end}.csv")
     required = ["tsy", *spreads, *curve_cols, "rf", "fut"]
+    raw = None
     if cache.exists() and not refresh:
         raw = pd.read_csv(cache, index_col=0, parse_dates=True)
         if "oas" in raw.columns and len(spreads) == 1:  # older caches stored the single spread as `oas`
@@ -111,17 +202,18 @@ def load_market_data(
         missing = [col for col in required if col not in raw.columns]
         if missing:
             raise ValueError(f"cached file {cache.name} has no column {missing}; pass refresh=True to download it again")
-    else:
-        import yfinance as yf  # imported here: only a download needs it, so cached runs do not
-
+        if _cache_is_stale(raw, end, required):
+            last = _last_complete_date(raw, required)
+            ends = "has no complete day" if last is None else f"ends {last:%Y-%m-%d} (last day with every column)"
+            print(f"cache {cache.name} {ends}, more than {STALE_BUSINESS_DAYS} business "
+                  f"days before the data should; downloading again")
+            raw = None
+    if raw is None:
         curve_map = {} if curve_ids is None else dict(zip(curve_cols, curve_ids))  # column -> FRED id
         fred = get_dataset({"tsy": treasury_series, "rf": rf_series, **{sid: sid for sid in spreads}, **curve_map},
                            start, end) / 100
-        yahoo_end = (pd.Timestamp(end) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")  # Yahoo's end date is exclusive
-        fut = yf.download(futures_ticker, start=start, end=yahoo_end, auto_adjust=False,
-                          progress=False)["Close"].squeeze()
-        fut.index = pd.to_datetime(fut.index).tz_localize(None)
-        raw = pd.concat([fred, fut.rename("fut")], axis=1)
+        fut = _download_futures(futures_ticker, start, end)
+        raw = pd.concat([fred, fut], axis=1)
         cache_dir.mkdir(parents=True, exist_ok=True)
         raw.to_csv(cache)
 

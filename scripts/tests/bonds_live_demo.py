@@ -6,7 +6,9 @@
 #
 # Run each cell top to bottom.
 #
-# Market inputs load live from FRED. If that fails, the notebook uses fallback levels.
+# Market inputs load live from FRED's public fredgraph CSV (not the FRED API, so no key is needed).
+# If that fails, the notebook uses fallback levels. The fallback date below is hard-coded, so
+# the "As of" column shows it whenever a fallback is used.
 
 # %%
 import numpy as np
@@ -54,7 +56,7 @@ mkt = pd.DataFrame(rows, columns=["Input", "FRED id", "Value", "As of", "Source"
 
 UST5, UST10, SOFR = mkt.loc["UST 5Y (%)", "Value"]/100, mkt.loc["UST 10Y (%)", "Value"]/100, mkt.loc["SOFR (%)", "Value"]/100
 SPREADS = {r: mkt.loc[f"{r} spread (%)", "Value"]/100 for r in ["AAA", "AA", "A", "BBB", "BB"]}
-mkt
+print(mkt)
 
 # %% [markdown]
 # ## Part 1 — What a bond is: the price–yield seesaw
@@ -64,14 +66,16 @@ mkt
 #
 # Each period pays `coupon / freq` and discounts at `yield / freq`.
 #
-# ### bond_price(face, coupon_rate, years, ytm, freq=1)
+# ### annual_bond_price(face, coupon_rate, years, ytm, freq=1)
 # - `coupon_rate` and `ytm` are decimals (0.05 = 5%).
 # - `years * freq` is rounded to whole periods, so it only prices bonds sitting on a coupon date.
 # - `ytm` can be one number or an array, which prices a whole grid of yields at once.
+# - Demo-only helper: it is annual (freq=1 by default), whole-period and vectorised. The package
+#   `bonds.bond_price` takes scalars only and is the one to use in code.
 
 # %%
-def bond_price(face: float, coupon_rate: float, years: float, ytm: float | np.ndarray, freq: int = 1) -> float | np.ndarray:
-    """Price a bond on a coupon date at one yield or at an array of yields."""
+def annual_bond_price(face: float, coupon_rate: float, years: float, ytm: float | np.ndarray, freq: int = 1) -> float | np.ndarray:
+    """Price an annual-pay bond on a whole-period coupon date at one yield or an array of yields."""
     n = int(round(years * freq))
     c = face * coupon_rate / freq
     t = np.arange(1, n + 1)
@@ -80,11 +84,11 @@ def bond_price(face: float, coupon_rate: float, years: float, ytm: float | np.nd
     return (c * disc).sum(-1) + face * disc[..., -1]
 
 for y in [0.04, 0.05, 0.06]:
-    print(f"5-year 5% bond, $1,000 face, yield {y:.0%}:  price = ${bond_price(1000, 0.05, 5, y):,.2f}")
+    print(f"5-year 5% bond, $1,000 face, yield {y:.0%}:  price = ${annual_bond_price(1000, 0.05, 5, y):,.2f}")
 
 yields = np.linspace(0.01, 0.10, 200)
-plt.plot(yields*100, bond_price(1000, 0.05, 5, yields), color=NAVY, lw=2.5, label="5-year, 5% coupon")
-plt.plot(yields*100, bond_price(1000, 0.05, 10, yields), color=ORANGE, lw=2.5, label="10-year, 5% coupon")
+plt.plot(yields*100, annual_bond_price(1000, 0.05, 5, yields), color=NAVY, lw=2.5, label="5-year, 5% coupon")
+plt.plot(yields*100, annual_bond_price(1000, 0.05, 10, yields), color=ORANGE, lw=2.5, label="10-year, 5% coupon")
 plt.axvline(5, color=GREY, ls="--"); plt.axhline(1000, color=GREY, ls="--")
 plt.xlabel("Market yield (%)"); plt.ylabel("Price ($)")
 plt.title("Yields v. Price")

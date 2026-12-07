@@ -23,6 +23,9 @@ def years_between(start: DATE_TYPES, end: DATE_TYPES) -> float:
     Returns:
         Years from `start` to `end`. Positive if `end` is after `start`, negative
         if `end` has already passed, and 0.0 if they are the same day.
+
+    Raises:
+        ValueError: If either date is missing, a bool, or cannot be read.
     """
     start_date = _to_date(start)
     end_date = _to_date(end)
@@ -49,7 +52,8 @@ def years_to_maturity(maturity_date: DATE_TYPES, today: DATE_TYPES | None = None
         Years remaining, as a float. See years_between().
 
     Raises:
-        ValueError: If the bond matured before `today`.
+        ValueError: If the bond matured before `today`, or either date is missing,
+            a bool, or cannot be read.
     """
     today_date = date.today() if today is None else _to_date(today)
     maturity = _to_date(maturity_date)
@@ -62,8 +66,14 @@ def _to_date(d: DATE_TYPES) -> date:
     """Convert a date-like value to a plain `datetime.date`.
 
     Accepts a "YYYY-MM-DD" string, date, datetime, pandas Timestamp or numpy
-    datetime64. `datetime` is checked before `date` because it subclasses it.
+    datetime64. Raises ValueError for a missing value (None, NaN or NaT) and for a
+    bool (True would otherwise be read as a day). `datetime` is checked before `date`
+    because it subclasses it.
     """
+    if isinstance(d, bool):  # bool is an int subclass; pandas would reject it with a TypeError
+        raise ValueError(f"date must be a date, not a bool (got {d!r})")
+    if d is None or (not isinstance(d, str) and pd.isna(d)):  # NaN and NaT would turn into NaT, not a date
+        raise ValueError(f"date is missing (got {d!r})")
     if isinstance(d, str):
         return datetime.strptime(d, "%Y-%m-%d").date()
     if isinstance(d, datetime):  # check datetime first: datetime is a subclass of date
