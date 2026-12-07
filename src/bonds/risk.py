@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from .valuation import cash_flows, present_value
+from .valuation import cash_flows, check_freq, present_value
 
 
 def _modified_duration(cf: pd.DataFrame, yield_to_maturity: float, freq: int) -> float:
@@ -37,6 +37,7 @@ def modified_duration(coupon: float, years: float, yield_to_maturity: float, fre
     Returns:
         Modified duration in years.
     """
+    freq = check_freq(freq)
     cf = cash_flows(coupon, years, face=100, freq=freq)
     return _modified_duration(cf, yield_to_maturity, freq)
 
@@ -54,6 +55,7 @@ def dv01_linear(face: float, coupon: float, years: float, yield_to_maturity: flo
     Returns:
         The approximate price change for a 1bp move, in the units of `face`.
     """
+    freq = check_freq(freq)
     if face == 0:  # no position, and duration would be 0 / 0
         return 0.0
     cf = cash_flows(coupon, years, face=face, freq=freq)
@@ -88,6 +90,7 @@ def dv01(
     Raises:
         ValueError: If `epsilon` is not positive (the result divides by it).
     """
+    freq = check_freq(freq)
     if epsilon <= 0:
         raise ValueError(f"epsilon must be positive, got {epsilon!r}")
     BP = 0.0001
